@@ -81,18 +81,58 @@ Vec3 blackbody(double kelvin) {
     return {light.x / std::pow(550.0 / 610, 5), light.y, light.z / std::pow(550.0 / 465, 5)};
 }
 
-// Standard thin-disc profile: zero at the inner edge, hottest just outside.
+DiscHeat::DiscHeat(double spin) : spin_(spin), inner_(innermost_orbit(spin)) {
+    // The formula uses x = sqrt(r) and the three solutions of
+    // x^3 - 3x + 2 spin = 0.
+    const double angle = std::acos(spin);
+    roots_[0] = 2 * std::cos((angle - pi) / 3);
+    roots_[1] = 2 * std::cos((angle + pi) / 3);
+    roots_[2] = -2 * std::cos(angle / 3);
+    for (int i = 0; i < 3; ++i) {
+        const double x = roots_[i];
+        const double y = roots_[(i + 1) % 3];
+        const double z = roots_[(i + 2) % 3];
+        // The usual form is 3 (x - spin)^2 / (x (x - y) (x - z)). This is equal
+        // to it, but also works without spin, where one of the roots is zero.
+        weights_[i] = 0.75 * x * (x * x - 1) * (x * x - 1) / ((x - y) * (x - z));
+    }
+
+    // There is a single peak, so keep cutting off the third furthest from it.
+    double low = inner_, high = 4 * inner_;
+    for (int i = 0; i < 100; ++i) {
+        const double third = (high - low) / 3;
+        if (at(low + third) < at(high - third)) {
+            low += third;
+        } else {
+            high -= third;
+        }
+    }
+    peak_ = at((low + high) / 2);
+}
+
+double DiscHeat::at(double r) const {
+    if (r <= inner_) {
+        return 0;
+    }
+    const double x = std::sqrt(r);
+    const double start = std::sqrt(inner_);
+    double total = x - start - 1.5 * spin_ * std::log(x / start);
+    for (int i = 0; i < 3; ++i) {
+        total -= weights_[i] * std::log((x - roots_[i]) / (start - roots_[i]));
+    }
+    return std::max(total, 0.0) / (r * r * (x * x * x - 3 * x + 2 * spin_));
+}
+
+// A surface that gives off heat as a black body has a temperature that goes as
+// the fourth root of that heat.
 double Disc::temperature(double r) const {
-    const double flux = (1 - std::sqrt(inner_ / r)) / (r * r * r);
-    // The largest flux is at r = 49/36 of the inner radius.
-    const double peak_r = inner_ * 49 / 36;
-    const double peak = (1.0 / 7) / (peak_r * peak_r * peak_r);
-    return hottest_ * std::pow(std::max(flux, 0.0) / peak, 0.25);
+    return hottest_ * std::pow(heat_.at(r) / heat_.peak(), 0.25);
 }
 
 Disc::Disc(double spin, double hottest, double exposure)
     : spin_(spin),
       inner_(innermost_orbit(spin)),
+      heat_(spin),
       hottest_(hottest),
       exposure_(exposure * hottest_brightness / blackbody(hottest).y) {}
 

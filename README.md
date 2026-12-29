@@ -67,7 +67,8 @@ On an Apple M2 this traces about 1.3 million rays per second; `./build/benchmark
 measures it on your computer.
 
 Where a ray crosses the disc, the program works out how hot the gas is and how much
-its light has shifted in frequency, which sets the colour and brightness.
+its light has shifted in frequency, which sets the colour and brightness. The
+temperature at each distance follows the relativistic formula of Page and Thorne (1974).
 
 ## What the tests check
 
@@ -75,6 +76,8 @@ its light has shifted in frequency, which sets the colour and brightness.
   for light going both with and against the spin.
 - Energy, angular momentum and Carter's constant stay the same along each path.
 - The closest stable orbit matches published values at four spins.
+- The heat from the disc matches the energy and angular momentum lost by the gas, added
+  up separately at five spins, and approaches Newton's formula far away.
 - Light passing far away bends by the angle Einstein's theory predicts.
 - Without spin, light can circle at 1.5 times the horizon's radius, and the shadow has
   the right size when seen from three distances.
@@ -87,5 +90,4 @@ physics. The gas streaks, stars and purple haze are made up. The gas temperature
 chosen for its colour, and the glow and stronger colours are added at the end, like
 editing a photo.
 
-The gas is treated as perfectly flat, and the temperature profile is the simpler
-Newtonian one, moved to start at the closest stable orbit.
+The gas is treated as perfectly flat.

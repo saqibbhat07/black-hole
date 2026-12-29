@@ -23,6 +23,26 @@ double frequency_shift(const Photon& backwards_ray, double r, double spin);
 // Scaled so that 6500 K has a brightness of about 1.
 Vec3 blackbody(double temperature);
 
+// Heat given off by each part of the disc's surface, from friction in the gas
+// as it slowly drifts inwards. Uses the relativistic formula of Page and Thorne
+// (1974), scaled so that it approaches 1 / r^3 far away.
+class DiscHeat {
+public:
+    explicit DiscHeat(double spin);
+
+    // Zero at the innermost orbit and inside it.
+    double at(double r) const;
+    // The largest value, a little outside the innermost orbit.
+    double peak() const { return peak_; }
+
+private:
+    double spin_;
+    double inner_;
+    double roots_[3];
+    double weights_[3];
+    double peak_;
+};
+
 struct Glow {
     Vec3 light;
     double opacity = 0;
@@ -42,6 +62,7 @@ private:
 
     double spin_;
     double inner_;
+    DiscHeat heat_;
     double hottest_;
     double exposure_;
 };
