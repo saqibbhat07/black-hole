@@ -1,10 +1,20 @@
 #include "geodesic.hpp"
 
-#include <algorithm>
-#include <cstddef>
+#include <cmath>
 #include <stdexcept>
 
 namespace {
+
+// Largest error allowed in one step, as a share of the size of the numbers.
+constexpr double tolerance = 1e-6;
+
+// Longest step allowed, as a share of the distance from the centre. Without a
+// limit, a step could pass through the disc and back without being noticed.
+constexpr double longest_step = 0.5;
+
+// Light heading outwards beyond this distance meets nothing else, so the limit
+// above no longer applies.
+constexpr double open_space = 30;
 
 // The Kerr metric can be written as flat space plus one extra term,
 //     g = flat + strength * l * l,
@@ -28,54 +38,105 @@ Field field_at(Vec3 p, double a) {
             {(r * p.x - a * p.z) / size, p.y / r, (r * p.z + a * p.x) / size}};
 }
 
-struct Slope {
-    Vec3 position;
-    Vec3 momentum;
+// A photon's position and momentum, or how fast they are changing. Vector is
+// Vec3 for one photon, or LaneVec3 for several at once.
+template <typename Vector>
+struct State {
+    Vector position;
+    Vector momentum;
 };
+
+template <typename Vector>
+State<Vector> operator+(const State<Vector>& a, const State<Vector>& b) {
+    return {a.position + b.position, a.momentum + b.momentum};
+}
+template <typename Vector>
+State<Vector> operator-(const State<Vector>& a, const State<Vector>& b) {
+    return {a.position - b.position, a.momentum - b.momentum};
+}
+template <typename Vector>
+State<Vector> operator*(const decltype(Vector::x)& s, const State<Vector>& a) {
+    return {s * a.position, s * a.momentum};
+}
 
 // Hamilton's equations for H = (p^2 - 1 - strength * s^2) / 2, where
 // s = 1 + inward . p. Paths of light are the ones with H = 0.
-Slope slope_at(const Photon& photon, double a) {
+template <typename Vector>
+State<Vector> slope_at(const State<Vector>& photon, double a) {
+    using std::sqrt;
+    using Number = decltype(Vector::x);
     // This runs billions of times per picture, so shared parts are worked out
     // once and divisions, which are slow, are kept to a minimum.
-    const Vec3 x = photon.position;
-    const Vec3 p = photon.momentum;
+    const Vector x = photon.position;
+    const Vector p = photon.momentum;
     const double a2 = a * a;
-    const double y2 = x.y * x.y;
-    const double b = dot(x, x) - a2;
-    const double root = std::sqrt(b * b + 4 * a2 * y2);
-    const double r2 = (b + root) / 2;
-    const double r = std::sqrt(r2);
-    const double inverse_r = 1 / r;
-    const double inverse_size = 1 / (r2 + a2);
-    const double inverse_bottom = 1 / (r2 * r2 + a2 * y2);
+    const Number y2 = x.y * x.y;
+    const Number b = dot(x, x) - a2;
+    const Number root = sqrt(b * b + 4 * a2 * y2);
+    const Number r2 = (b + root) / 2;
+    const Number r = sqrt(r2);
+    const Number inverse_r = 1 / r;
+    const Number inverse_size = 1 / (r2 + a2);
+    const Number inverse_bottom = 1 / (r2 * r2 + a2 * y2);
 
-    const double strength = 2 * r2 * r * inverse_bottom;
-    const Vec3 inward{(r * x.x - a * x.z) * inverse_size, x.y * inverse_r,
+    const Number strength = 2 * r2 * r * inverse_bottom;
+    const Vector inward{(r * x.x - a * x.z) * inverse_size, x.y * inverse_r,
                       (r * x.z + a * x.x) * inverse_size};
-    const double s = 1 + dot(inward, p);
+    const Number s = 1 + dot(inward, p);
 
     // The bottom of this fraction, 2 r^2 - |x|^2 + a^2, is equal to `root`,
     // and r^2 * root is equal to r^4 + a^2 y^2.
-    const double scale = r * inverse_bottom;
-    const Vec3 grad_r{scale * r2 * x.x, scale * (r2 + a2) * x.y, scale * r2 * x.z};
+    const Number scale = r * inverse_bottom;
+    const Vector grad_r{scale * r2 * x.x, scale * (r2 + a2) * x.y, scale * r2 * x.z};
 
     // Each gradient is a multiple of grad_r plus a part along the spin axis.
-    const double strength_r = strength * (3 * inverse_r - 4 * r2 * r * inverse_bottom);
-    const double strength_y = -strength * 2 * a2 * x.y * inverse_bottom;
+    const Number strength_r = strength * (3 * inverse_r - 4 * r2 * r * inverse_bottom);
+    const Number strength_y = -strength * 2 * a2 * x.y * inverse_bottom;
 
     // The gradient of s, treating p as fixed.
-    const double across = x.x * p.x + x.z * p.z;
-    const double top = r * across + a * (x.x * p.z - x.z * p.x);
-    const double s_r = (across - 2 * r * top * inverse_size) * inverse_size -
+    const Number across = x.x * p.x + x.z * p.z;
+    const Number top = r * across + a * (x.x * p.z - x.z * p.x);
+    const Number s_r = (across - 2 * r * top * inverse_size) * inverse_size -
                        x.y * p.y * inverse_r * inverse_r;
-    const Vec3 s_direct{(r * p.x + a * p.z) * inverse_size, p.y * inverse_r,
+    const Vector s_direct{(r * p.x + a * p.z) * inverse_size, p.y * inverse_r,
                         (r * p.z - a * p.x) * inverse_size};
 
-    const double fs = strength * s;
-    const double half_s2 = s * s / 2;
+    const Number fs = strength * s;
+    const Number half_s2 = s * s / 2;
     return {p - fs * inward, (half_s2 * strength_r + fs * s_r) * grad_r + fs * s_direct +
-                                 Vec3{0, half_s2 * strength_y, 0}};
+                                 Vector{0, half_s2 * strength_y, 0}};
+}
+
+template <typename Vector>
+struct Step {
+    State<Vector> end;
+    State<Vector> end_slope;
+    State<Vector> error;  // an estimate
+};
+
+// One step of the Dormand-Prince method. It combines slopes at several points
+// to get a fifth-order answer. Combining them another way gives a slightly
+// different answer, and the difference is an estimate of the error.
+template <typename Vector>
+Step<Vector> dormand_prince(const State<Vector>& start, const State<Vector>& k1,
+                            const decltype(Vector::x)& h, double spin) {
+    const auto k2 = slope_at(start + h * ((1.0 / 5) * k1), spin);
+    const auto k3 = slope_at(start + h * ((3.0 / 40) * k1 + (9.0 / 40) * k2), spin);
+    const auto k4 = slope_at(
+        start + h * ((44.0 / 45) * k1 - (56.0 / 15) * k2 + (32.0 / 9) * k3), spin);
+    const auto k5 = slope_at(start + h * ((19372.0 / 6561) * k1 - (25360.0 / 2187) * k2 +
+                                          (64448.0 / 6561) * k3 - (212.0 / 729) * k4),
+                             spin);
+    const auto k6 = slope_at(start + h * ((9017.0 / 3168) * k1 - (355.0 / 33) * k2 +
+                                          (46732.0 / 5247) * k3 + (49.0 / 176) * k4 -
+                                          (5103.0 / 18656) * k5),
+                             spin);
+    const auto end = start + h * ((35.0 / 384) * k1 + (500.0 / 1113) * k3 + (125.0 / 192) * k4 -
+                                  (2187.0 / 6784) * k5 + (11.0 / 84) * k6);
+    const auto k7 = slope_at(end, spin);
+    return {end, k7,
+            h * ((71.0 / 57600) * k1 - (71.0 / 16695) * k3 + (71.0 / 1920) * k4 -
+                 (17253.0 / 339200) * k5 + (22.0 / 525) * k6 - (1.0 / 40) * k7)};
 }
 
 }  // namespace
@@ -102,31 +163,6 @@ double BlackHole::null_error(const Photon& photon) const {
     return dot(photon.momentum, photon.momentum) - 1 - field.strength * s * s;
 }
 
-Photon BlackHole::step(const Photon& photon, double size) const {
-    const auto moved = [&photon](const Slope& k, double by) {
-        return Photon{photon.position + by * k.position, photon.momentum + by * k.momentum};
-    };
-    const Slope k1 = slope_at(photon, spin_);
-    const Slope k2 = slope_at(moved(k1, size / 2), spin_);
-    const Slope k3 = slope_at(moved(k2, size / 2), spin_);
-    const Slope k4 = slope_at(moved(k3, size), spin_);
-    const auto blend = [size](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
-        return (size / 6) * (a + 2 * b + 2 * c + d);
-    };
-    return {photon.position + blend(k1.position, k2.position, k3.position, k4.position),
-            photon.momentum + blend(k1.momentum, k2.momentum, k3.momentum, k4.momentum)};
-}
-
-double BlackHole::step_size(const Photon& photon) const {
-    // Momentum grows large for light that lingers just outside the horizon.
-    const Field field = field_at(photon.position, spin_);
-    const double s = 1 + dot(field.inward, photon.momentum);
-    const Vec3 velocity = photon.momentum - (field.strength * s) * field.inward;
-    const double speed_squared =
-        std::max(dot(velocity, velocity), dot(photon.momentum, photon.momentum));
-    return 0.09 * field.r / std::sqrt(speed_squared);
-}
-
 bool BlackHole::swallowed(const Photon& photon) const {
     // The first check is quick and rules out nearly every point.
     const Vec3 x = photon.position;
@@ -134,15 +170,117 @@ bool BlackHole::swallowed(const Photon& photon) const {
 }
 
 bool BlackHole::falls_in(Photon& photon, double far_away) const {
+    LightPaths paths(*this);
+    paths.start(0, photon);
     while (true) {
+        photon = paths.photon(0);
         if (swallowed(photon)) {
             return true;
         }
-        if (length(photon.position) > far_away && dot(photon.position, velocity(photon)) > 0) {
+        if (length(photon.position) > far_away && dot(photon.position, paths.velocity(0)) > 0) {
             return false;
         }
-        photon = step(photon, step_size(photon));
+        paths.advance();
     }
+}
+
+LightPaths::LightPaths(const BlackHole& hole) : spin_(hole.spin()) {
+    for (std::size_t lane = 0; lane < lanes; ++lane) {
+        stop(lane);
+    }
+}
+
+void LightPaths::start(std::size_t lane, const Photon& photon) {
+    const auto slope = slope_at(::State<Vec3>{photon.position, photon.momentum}, spin_);
+    now_.position.set(lane, photon.position);
+    now_.momentum.set(lane, photon.momentum);
+    slope_.position.set(lane, slope.position);
+    slope_.momentum.set(lane, slope.momentum);
+    // No step yet, so no crossing. Other lanes may still be asked about theirs.
+    before_.position.set(lane, photon.position);
+    before_.momentum.set(lane, photon.momentum);
+    size_.v[lane] = 0;
+    next_size_.v[lane] = longest_step * length(photon.position) / length(slope.position);
+}
+
+void LightPaths::stop(std::size_t lane) {
+    start(lane, {{0, 0, 1000}, {0, 0, 1}});  // anywhere safe will do
+    next_size_.v[lane] = 0;
+}
+
+Photon LightPaths::photon(std::size_t lane) const {
+    return {now_.position.get(lane), now_.momentum.get(lane)};
+}
+
+void LightPaths::advance() {
+    const Lanes h = next_size_;
+    const auto step = dormand_prince<LaneVec3>({now_.position, now_.momentum},
+                                               {slope_.position, slope_.momentum}, h, spin_);
+    const Lanes error = length(step.error.position) / length(now_.position) +
+                        length(step.error.momentum) / length(now_.momentum);
+
+    before_ = now_;
+    slope_before_ = slope_;
+    const auto if_accepted = [&](const auto& yes, const auto& no) {
+        return if_at_most(error, tolerance, yes, no);
+    };
+    size_ = if_accepted(h, Lanes(0));
+    now_ = {if_accepted(step.end.position, now_.position),
+            if_accepted(step.end.momentum, now_.momentum)};
+    slope_ = {if_accepted(step.end_slope.position, slope_.position),
+              if_accepted(step.end_slope.momentum, slope_.momentum)};
+
+    // The error grows as the fifth power of the step, so the ideal change is
+    // the fifth root of `room`. The power 3/16 is close to that and only needs
+    // square roots. Aim a little low to avoid retries.
+    const Lanes room = tolerance / (error + 1e-30);
+    const Lanes eighth = sqrt(sqrt(sqrt(room)));
+    const Lanes change = 0.9 * eighth * sqrt(eighth);
+    // A step can overshoot into the centre, where the error is not a number.
+    // The order of these checks makes the step shorter in that case.
+    const Lanes capped = if_at_most(change, 4, change, 4);
+    const Lanes wanted = h * if_accepted(capped, if_at_most(0.2, change, capped, 0.2));
+
+    const Lanes distance = length(now_.position);
+    const Lanes limit = longest_step * distance / length(slope_.position);
+    const Lanes limited = if_at_most(wanted, limit, wanted, limit);
+    const Lanes outwards = dot(now_.position, slope_.position);
+    next_size_ = if_at_most(distance, open_space, limited,
+                            if_at_most(outwards, 0, limited, wanted));
+}
+
+std::optional<Photon> LightPaths::disc_crossing(std::size_t lane) const {
+    const double start = before_.position.y.v[lane];
+    const double end = now_.position.y.v[lane];
+    const bool started_above = start > 0;
+    if ((end > 0) == started_above) {
+        return std::nullopt;
+    }
+    // Estimate where the crossing is from a cubic curve that matches the
+    // heights and slopes at both ends, by repeatedly halving the range.
+    const double whole = size_.v[lane];
+    const double start_slope = whole * slope_before_.position.y.v[lane];
+    const double end_slope = whole * slope_.position.y.v[lane];
+    double low = 0, high = 1;
+    for (int i = 0; i < 30; ++i) {
+        const double t = (low + high) / 2;
+        const double u = 1 - t;
+        const double height = u * u * ((1 + 2 * t) * start + t * start_slope) +
+                              t * t * ((1 + 2 * u) * end - u * end_slope);
+        ((height > 0) == started_above ? low : high) = t;
+    }
+    // Take a proper step to that point, which is more accurate than reading it
+    // off the curve, and correct for the height that is left.
+    const ::State<Vec3> from{before_.position.get(lane), before_.momentum.get(lane)};
+    const ::State<Vec3> slope{slope_before_.position.get(lane), slope_before_.momentum.get(lane)};
+    double size = low * whole;
+    auto step = dormand_prince(from, slope, size, spin_);
+    const double left = step.end.position.y;
+    size -= left / step.end_slope.position.y;
+    if (std::abs(left) > 1e-6 * length(step.end.position) && size > 0 && size < whole) {
+        step = dormand_prince(from, slope, size, spin_);
+    }
+    return Photon{step.end.position, step.end.momentum};
 }
 
 Observer::Observer(const BlackHole& hole, Vec3 position) : position_(position) {

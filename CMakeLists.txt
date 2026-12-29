@@ -10,6 +10,8 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 if(NOT MSVC)
   add_compile_options(-Wall -Wextra -Wpedantic)
+  # Lets the compiler take several square roots at once. Nothing uses errno.
+  add_compile_options(-fno-math-errno)
 endif()
 
 find_package(Threads REQUIRED)
@@ -20,10 +22,13 @@ target_link_libraries(core PUBLIC Threads::Threads)
 add_executable(blackhole app/main.cpp)
 target_link_libraries(blackhole PRIVATE core)
 
+add_executable(benchmark app/benchmark.cpp)
+target_link_libraries(benchmark PRIVATE core)
+
 enable_testing()
 add_executable(unit_tests tests/tests.cpp)
 target_link_libraries(unit_tests PRIVATE core)
 foreach(name capture_limit spinning_capture_limit conserved_quantities innermost_orbits
-             weak_bending photon_sphere shadow_size redshift blackbody disc_asymmetry progress_reports presets option_errors png_format)
+             weak_bending photon_sphere separate_lanes shadow_size redshift blackbody disc_asymmetry progress_reports presets option_errors png_format)
   add_test(NAME ${name} COMMAND unit_tests ${name})
 endforeach()

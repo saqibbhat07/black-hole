@@ -1,6 +1,7 @@
 #include "render.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -40,38 +41,69 @@ public:
         : backwards_hole_(-view.spin),
           observer_(backwards_hole_, camera),
           disc_(view.spin, view.hottest, view.exposure),
-          far_away_(4 * length(camera)),
+          far_away_(50 * length(camera)),
           time_(view.time) {}
 
-    Vec3 light_from(Vec3 direction) const {
-        Photon photon = observer_.look(direction);
-        Vec3 light;
-        double visible = 1;  // share of light not yet blocked by gas in front
-        while (visible > 0.01 && !backwards_hole_.swallowed(photon)) {
-            if (length(photon.position) > far_away_) {
-                const Vec3 velocity = backwards_hole_.velocity(photon);
-                if (dot(photon.position, velocity) > 0) {
-                    return light + visible * sky(normalise(velocity));
+    // Finds the light arriving from each of `count` directions. Calls
+    // direction_of(i) for each one, and later result(i, light), in any order.
+    template <typename DirectionOf, typename Result>
+    void trace(int count, const DirectionOf& direction_of, const Result& result) const {
+        struct Ray {
+            int index = -1;  // -1 if there is nothing left for this lane to do
+            Vec3 light;
+            double visible = 1;  // share of light not yet blocked by gas in front
+        };
+        LightPaths paths(backwards_hole_);
+        std::array<Ray, LightPaths::lanes> rays;
+        int next = 0;
+        int unfinished = count;
+        const auto start_next = [&](std::size_t lane) {
+            rays[lane] = Ray{};
+            if (next < count) {
+                rays[lane].index = next;
+                paths.start(lane, observer_.look(direction_of(next++)));
+            } else {
+                paths.stop(lane);
+            }
+        };
+        for (std::size_t lane = 0; lane < rays.size(); ++lane) {
+            start_next(lane);
+        }
+        while (unfinished > 0) {
+            paths.advance();
+            for (std::size_t lane = 0; lane < rays.size(); ++lane) {
+                if (rays[lane].index >= 0 && finished(paths, lane, rays[lane].light,
+                                                      rays[lane].visible)) {
+                    result(rays[lane].index, rays[lane].light);
+                    --unfinished;
+                    start_next(lane);
                 }
             }
-            const double size = backwards_hole_.step_size(photon);
-            const Photon next = backwards_hole_.step(photon, size);
-            if ((photon.position.y > 0) != (next.position.y > 0)) {
-                // Step again, stopping where the ray meets the disc.
-                const double part =
-                    photon.position.y / (photon.position.y - next.position.y);
-                const Photon crossing = backwards_hole_.step(photon, part * size);
-                const Glow glow = disc_.glow(crossing, backwards_hole_.radius(crossing.position),
-                                             observer_.blueshift(), time_);
-                light = light + visible * glow.light;
-                visible *= 1 - glow.opacity;
-            }
-            photon = next;
         }
-        return light;
     }
 
 private:
+    // Adds the light met during the last step. Returns true if that was the
+    // last of it.
+    bool finished(const LightPaths& paths, std::size_t lane, Vec3& light, double& visible) const {
+        if (const auto crossing = paths.disc_crossing(lane)) {
+            const Glow glow = disc_.glow(*crossing, backwards_hole_.radius(crossing->position),
+                                         observer_.blueshift(), time_);
+            light = light + visible * glow.light;
+            visible *= 1 - glow.opacity;
+        }
+        const Photon photon = paths.photon(lane);
+        if (visible <= 0.01 || backwards_hole_.swallowed(photon)) {
+            return true;
+        }
+        const Vec3 velocity = paths.velocity(lane);
+        if (length(photon.position) > far_away_ && dot(photon.position, velocity) > 0) {
+            light = light + visible * sky(normalise(velocity));
+            return true;
+        }
+        return false;
+    }
+
     BlackHole backwards_hole_;
     Observer observer_;
     Disc disc_;
@@ -138,17 +170,21 @@ std::vector<Vec3> render_light(const View& view, int width, int height, int samp
     std::mutex progress_lock;
     int rows_done = 0;
     in_parallel(height, [&](int row) {
-        for (int column = 0; column < width; ++column) {
-            Vec3 total;
-            for (int i = 0; i < samples * samples; ++i) {
+        const int per_pixel = samples * samples;
+        Vec3* const pixels =
+            &image[static_cast<std::size_t>(row) * static_cast<std::size_t>(width)];
+        tracer.trace(
+            width * per_pixel,
+            [&](int ray) {
+                const int column = ray / per_pixel;
+                const int i = ray % per_pixel;
                 const double x = column + (i % samples + 0.5) / samples - width / 2.0;
                 const double y = height / 2.0 - row - (i / samples + 0.5) / samples;
-                const Vec3 direction = normalise(forward + pixel * x * right + pixel * y * up);
-                total = total + tracer.light_from(direction);
-            }
-            image[static_cast<std::size_t>(row) * static_cast<std::size_t>(width) +
-                  static_cast<std::size_t>(column)] = (1.0 / (samples * samples)) * total;
-        }
+                return normalise(forward + pixel * x * right + pixel * y * up);
+            },
+            [&](int ray, Vec3 light) {
+                pixels[ray / per_pixel] = pixels[ray / per_pixel] + (1.0 / per_pixel) * light;
+            });
         if (progress) {
             const std::lock_guard<std::mutex> only_one_thread(progress_lock);
             progress(++rows_done, height);

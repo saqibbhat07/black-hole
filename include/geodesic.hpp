@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstddef>
+#include <optional>
+
+#include "lanes.hpp"
 #include "vec3.hpp"
 
 // Light paths around a black hole that may spin (Kerr metric).
@@ -32,12 +36,6 @@ public:
     // Zero for a real light ray, so it measures the error of a computed path.
     double null_error(const Photon& photon) const;
 
-    // Moves the photon along its path (fourth-order Runge-Kutta).
-    Photon step(const Photon& photon, double size) const;
-
-    // A step size that shrinks near the black hole, where paths curve most.
-    double step_size(const Photon& photon) const;
-
     bool swallowed(const Photon& photon) const;
 
     // Follows a ray until it falls in (returns true) or gets far away (false).
@@ -46,6 +44,44 @@ public:
 
 private:
     double spin_;
+};
+
+// Follows several photons at once, which is much faster than one at a time.
+// Each has its own lane, and lanes never affect each other. The length of each
+// step is chosen to keep the error small.
+class LightPaths {
+public:
+    static constexpr std::size_t lanes = Lanes::count;
+
+    explicit LightPaths(const BlackHole& hole);
+
+    // Starts following a new photon, replacing any that was in this lane.
+    void start(std::size_t lane, const Photon& photon);
+    // Keeps a lane that is no longer needed at rest.
+    void stop(std::size_t lane);
+
+    // Tries one step in every lane. A lane whose step turns out to be too long
+    // stays where it is, and tries a shorter one next time.
+    void advance();
+
+    Photon photon(std::size_t lane) const;
+    Vec3 velocity(std::size_t lane) const { return slope_.position.get(lane); }
+
+    // The point where the lane's last step met the plane y = 0, if it did.
+    std::optional<Photon> disc_crossing(std::size_t lane) const;
+
+private:
+    // A photon's position and momentum in each lane, or how fast they change.
+    struct State {
+        LaneVec3 position;
+        LaneVec3 momentum;
+    };
+
+    double spin_;
+    State now_, slope_;
+    State before_, slope_before_;  // at the start of the last step
+    Lanes size_;                   // of the last step
+    Lanes next_size_;              // to try next
 };
 
 // Someone hovering at a fixed point, who can look in any direction.
