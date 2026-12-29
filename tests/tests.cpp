@@ -64,11 +64,71 @@ void weak_bending() {
 // Light can circle at radius 3 without spin, though not for long.
 void photon_sphere() {
     const BlackHole hole(0);
-    Photon photon = Observer(hole, {3, 0, 0}).look({0, 0, 1});
-    for (int i = 0; i < 100; ++i) {
-        photon = hole.step(photon, 0.05);
-        check_close(length(photon.position), 3, 1e-4, "orbit radius");
+    LightPaths paths(hole);
+    paths.start(0, Observer(hole, {3, 0, 0}).look({0, 0, 1}));
+    double travelled = 0;
+    while (travelled < 5) {
+        const Vec3 before = paths.photon(0).position;
+        paths.advance();
+        travelled += length(paths.photon(0).position - before);
+        check_close(length(paths.photon(0).position), 3, 1e-4, "orbit radius");
     }
+}
+
+// Photons followed together must go exactly where they would alone, even when
+// one of them is replaced on the way.
+void separate_lanes() {
+    const BlackHole hole(0.9);
+    const Observer observer(hole, {0, 5, 40});
+    const auto aimed = [&](std::size_t i) {
+        return observer.look(normalise({0.04 * static_cast<double>(i) - 0.15, -0.2, -1}));
+    };
+    LightPaths together(hole);
+    for (std::size_t lane = 0; lane < LightPaths::lanes; ++lane) {
+        together.start(lane, aimed(lane));
+    }
+    constexpr int early = 5, late = 16;
+    for (int i = 0; i < early; ++i) {
+        together.advance();
+    }
+    together.start(2, aimed(20));
+    together.stop(3);
+    for (int i = early; i < late; ++i) {
+        together.advance();
+    }
+    int crossings = 0;
+    for (std::size_t lane = 0; lane < LightPaths::lanes; ++lane) {
+        if (lane == 3) {
+            continue;
+        }
+        LightPaths alone(hole);
+        alone.start(0, aimed(lane == 2 ? 20 : lane));
+        for (int i = lane == 2 ? early : 0; i < late; ++i) {
+            alone.advance();
+            if (const auto crossing = alone.disc_crossing(0)) {
+                ++crossings;
+                check_close(crossing->position.y, 0, 1e-4, "crossing is on the disc");
+                check_close(hole.null_error(*crossing), 0, 1e-3, "crossing is still light");
+            }
+        }
+        const Photon a = together.photon(lane);
+        const Photon b = alone.photon(0);
+        check(length(a.position - b.position) == 0 && length(a.momentum - b.momentum) == 0,
+              "lane " + std::to_string(lane) + " is not affected by the others");
+    }
+    check(crossings > 0, "some should cross the disc");
+
+    // Replacing one photon must not hide a crossing its neighbour just made.
+    LightPaths pair(hole);
+    pair.start(0, aimed(0));
+    pair.start(1, aimed(1));
+    while (!pair.disc_crossing(1)) {
+        pair.advance();
+    }
+    const Vec3 crossing = pair.disc_crossing(1)->position;
+    pair.start(0, aimed(2));
+    const auto again = pair.disc_crossing(1);
+    check(again && length(again->position - crossing) == 0, "neighbour keeps its crossing");
 }
 
 // Three quantities never change along a path. The third, Carter's constant, is
@@ -241,6 +301,7 @@ int main(int argc, char** argv) {
                      {"innermost_orbits", innermost_orbits},
                      {"weak_bending", weak_bending},
                      {"photon_sphere", photon_sphere},
+                     {"separate_lanes", separate_lanes},
                      {"shadow_size", shadow_size},
                      {"redshift", redshift},
                      {"blackbody", blackbody_colours},
