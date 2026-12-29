@@ -172,6 +172,22 @@ void disc_asymmetry() {
     }
 }
 
+void progress_reports() {
+    constexpr int width = 32, height = 50;
+    std::vector<int> reports;
+    const auto watched = render_light({}, width, height, 1, [&reports](int done, int total) {
+        reports.push_back(total == height ? done : -1);
+    });
+    check(reports.size() == height, "one report per row");
+    for (int i = 0; i < height; ++i) {
+        check(reports[static_cast<std::size_t>(i)] == i + 1, "reports count up in order");
+    }
+    const auto unwatched = render_light({}, width, height, 1);
+    for (std::size_t i = 0; i < watched.size(); ++i) {
+        check(length(watched[i] - unwatched[i]) == 0, "progress must not change the picture");
+    }
+}
+
 void presets() {
     const View spinning = parse_options({"out.png", "--preset", "spinning"}).view;
     check(spinning.spin == 0.95 && spinning.hottest == 5500 && spinning.exposure == 14,
@@ -229,6 +245,7 @@ int main(int argc, char** argv) {
                      {"redshift", redshift},
                      {"blackbody", blackbody_colours},
                      {"disc_asymmetry", disc_asymmetry},
+                     {"progress_reports", progress_reports},
                      {"presets", presets},
                      {"option_errors", option_errors},
                      {"png_format", png_format}});

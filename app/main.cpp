@@ -13,8 +13,23 @@
 
 namespace {
 
-void save(const std::string& filename, const View& view, const Options& options) {
-    const auto light = render_light(view, options.width, options.height, options.samples);
+// Shows progress on one line that keeps being rewritten. It goes to standard
+// error, which keeps it apart from normal output.
+Progress show_progress(const std::string& label) {
+    return [label, shown = -1](int done, int total) mutable {
+        const int percent = static_cast<int>(100LL * done / total);
+        if (percent != shown) {
+            shown = percent;
+            std::cerr << '\r' << label << ": " << percent << '%'
+                      << (done == total ? "\n" : "") << std::flush;
+        }
+    };
+}
+
+void save(const std::string& filename, const View& view, const Options& options,
+          const std::string& label) {
+    const auto light = render_light(view, options.width, options.height, options.samples,
+                                    show_progress(label));
     const auto png = encode_png(develop(light, options.width, options.height));
     std::ofstream out(filename, std::ios::binary);
     out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
@@ -33,7 +48,8 @@ void save_frames(const Options& options) {
         view.degrees_above = 24 - 20 * std::cos(2 * std::acos(-1.0) * share);
         char name[32];
         std::snprintf(name, sizeof name, "/%04d.png", i);
-        save(options.output + name, view, options);
+        save(options.output + name, view, options,
+             "Frame " + std::to_string(i + 1) + " of " + std::to_string(options.frames));
     }
 }
 
@@ -45,7 +61,7 @@ int main(int argc, char** argv) {
         if (options.frames > 0) {
             save_frames(options);
         } else {
-            save(options.output, options.view, options);
+            save(options.output, options.view, options, "Rendering");
         }
     } catch (const std::invalid_argument& error) {
         std::cerr << "error: " << error.what() << "\n\n" << usage;
