@@ -187,6 +187,56 @@ void innermost_orbits() {
     check_close(innermost_orbit(0.998), 1.2370, 1e-4, "fast spin");
 }
 
+// Far from the black hole, gravity is weak and Newton's formula should do.
+void heat_far_away() {
+    for (const double spin : {-0.9, 0.0, 0.5, 0.998}) {
+        const DiscHeat heat(spin);
+        const auto difference = [&](double r) {
+            const double newton = (1 - std::sqrt(innermost_orbit(spin) / r)) / (r * r * r);
+            return std::abs(heat.at(r) / newton - 1);
+        };
+        check(difference(1e4) < 0.02, "close to Newton");
+        check(difference(1e6) < 0.002, "closer to Newton further away");
+        check(difference(1e6) < difference(1e4), "approaches Newton");
+    }
+}
+
+// The heat must account for the energy and angular momentum that gas loses as
+// it drifts from one orbit to the next. This adds that up numerically, from
+// formulas for circular orbits, rather than using the solution in the program.
+void heat_conservation() {
+    for (const double a : {-0.95, 0.0, 0.5, 0.95, 0.998}) {
+        const auto rate = [a](double r) { return 1 / (std::pow(r, 1.5) + a); };
+        const auto bottom = [a](double r) {
+            return std::sqrt(1 - 3 / r + 2 * a / std::pow(r, 1.5));
+        };
+        const auto energy = [&](double r) {
+            return (1 - 2 / r + a / std::pow(r, 1.5)) / bottom(r);
+        };
+        const auto momentum = [&](double r) {
+            return std::sqrt(r) * (1 - 2 * a / std::pow(r, 1.5) + a * a / (r * r)) / bottom(r);
+        };
+        const auto left = [&](double r) { return energy(r) - rate(r) * momentum(r); };
+
+        const DiscHeat heat(a);
+        const double inner = innermost_orbit(a);
+        check(heat.at(inner) == 0 && heat.at(0.9 * inner) == 0, "no heat inside the disc");
+        for (const double r : {1.1 * inner, 1.5 * inner, 3 * inner, 10 * inner}) {
+            constexpr int parts = 20000;
+            const double width = (r - inner) / parts;
+            double sum = 0;
+            for (int i = 0; i < parts; ++i) {
+                const double from = inner + i * width;
+                sum += left(from + width / 2) * (momentum(from + width) - momentum(from));
+            }
+            const double rate_change = -1.5 * std::sqrt(r) * rate(r) * rate(r);
+            const double expected = -rate_change * sum / (left(r) * left(r) * r) / 1.5;
+            check_close(heat.at(r) / expected, 1, 1e-5, "heat at spin " + std::to_string(a));
+            check(heat.at(r) <= heat.peak(), "nothing is above the peak");
+        }
+    }
+}
+
 void redshift() {
     // Light with no angular momentum is only affected by slowed clocks.
     check_close(frequency_shift({{10, 0, 0}, {0, -1, 0}}, 10, 0), std::sqrt(0.7), 1e-12,
@@ -303,6 +353,8 @@ int main(int argc, char** argv) {
                      {"photon_sphere", photon_sphere},
                      {"separate_lanes", separate_lanes},
                      {"shadow_size", shadow_size},
+                     {"heat_far_away", heat_far_away},
+                     {"heat_conservation", heat_conservation},
                      {"redshift", redshift},
                      {"blackbody", blackbody_colours},
                      {"disc_asymmetry", disc_asymmetry},
