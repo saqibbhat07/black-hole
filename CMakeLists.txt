@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.16)
+project(black_hole LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+if(NOT MSVC)
+  add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+find_package(Threads REQUIRED)
+add_library(core src/geodesic.cpp src/disc.cpp src/sky.cpp src/render.cpp src/png.cpp)
+target_include_directories(core PUBLIC include)
+target_link_libraries(core PUBLIC Threads::Threads)
+
+add_executable(blackhole app/main.cpp)
+target_link_libraries(blackhole PRIVATE core)
+
+enable_testing()
+add_executable(unit_tests tests/tests.cpp)
+target_link_libraries(unit_tests PRIVATE core)
+foreach(name capture_limit weak_bending photon_sphere shadow_size redshift blackbody disc_asymmetry png_format)
+  add_test(NAME ${name} COMMAND unit_tests ${name})
+endforeach()
