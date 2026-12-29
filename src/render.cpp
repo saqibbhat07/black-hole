@@ -31,32 +31,52 @@ void in_parallel(int count, const Work& work) {
     }
 }
 
-// Follows one ray back from the camera and adds up the light along it.
-Vec3 trace(Photon photon, double camera_shift, double time) {
-    Vec3 light;
-    double visible = 1;  // share of light not yet blocked by gas in front
-    const double far_away = 4 * length(photon.position);
-    while (visible > 0.01) {
-        const double r = length(photon.position);
-        if (r < horizon * 1.001) {
-            return light;
+// Follows rays back from the camera. Running time backwards turns the black
+// hole the other way, so the rays are traced around one with opposite spin.
+class Tracer {
+public:
+    Tracer(const View& view, Vec3 camera)
+        : backwards_hole_(-view.spin),
+          observer_(backwards_hole_, camera),
+          disc_(view.spin, view.hottest, view.exposure),
+          far_away_(4 * length(camera)),
+          time_(view.time) {}
+
+    Vec3 light_from(Vec3 direction) const {
+        Photon photon = observer_.look(direction);
+        Vec3 light;
+        double visible = 1;  // share of light not yet blocked by gas in front
+        while (visible > 0.01 && !backwards_hole_.swallowed(photon)) {
+            if (length(photon.position) > far_away_) {
+                const Vec3 velocity = backwards_hole_.velocity(photon);
+                if (dot(photon.position, velocity) > 0) {
+                    return light + visible * sky(normalise(velocity));
+                }
+            }
+            const double size = backwards_hole_.step_size(photon);
+            const Photon next = backwards_hole_.step(photon, size);
+            if ((photon.position.y > 0) != (next.position.y > 0)) {
+                // Step again, stopping where the ray meets the disc.
+                const double part =
+                    photon.position.y / (photon.position.y - next.position.y);
+                const Photon crossing = backwards_hole_.step(photon, part * size);
+                const Glow glow = disc_.glow(crossing, backwards_hole_.radius(crossing.position),
+                                             observer_.blueshift(), time_);
+                light = light + visible * glow.light;
+                visible *= 1 - glow.opacity;
+            }
+            photon = next;
         }
-        if (r > far_away && dot(photon.position, photon.velocity) > 0) {
-            return light + visible * sky(normalise(photon.velocity));
-        }
-        const double size = step_size(photon);
-        const Photon next = step(photon, size);
-        if ((photon.position.y > 0) != (next.position.y > 0)) {
-            // Step again, stopping where the ray meets the disc.
-            const double part = photon.position.y / (photon.position.y - next.position.y);
-            const Glow glow = disc_glow(step(photon, part * size), camera_shift, time);
-            light = light + visible * glow.light;
-            visible *= 1 - glow.opacity;
-        }
-        photon = next;
+        return light;
     }
-    return light;
-}
+
+private:
+    BlackHole backwards_hole_;
+    Observer observer_;
+    Disc disc_;
+    double far_away_;
+    double time_;
+};
 
 // Blurs by averaging along rows, then columns, with bell-curve weights.
 void blur(std::vector<Vec3>& image, int width, int height, double radius) {
@@ -110,8 +130,7 @@ std::vector<Vec3> render_light(const View& view, int width, int height, int samp
     const Vec3 right = std::cos(roll) * level + std::sin(roll) * upright;
     const Vec3 up = std::cos(roll) * upright - std::sin(roll) * level;
     const double pixel = 2 * std::tan(view.degrees_wide * radians / 2) / width;
-    // Light gains energy falling towards the camera.
-    const double camera_shift = 1 / std::sqrt(1 - horizon / view.distance);
+    const Tracer tracer(view, position);
 
     std::vector<Vec3> image(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
     in_parallel(height, [&](int row) {
@@ -121,7 +140,7 @@ std::vector<Vec3> render_light(const View& view, int width, int height, int samp
                 const double x = column + (i % samples + 0.5) / samples - width / 2.0;
                 const double y = height / 2.0 - row - (i / samples + 0.5) / samples;
                 const Vec3 direction = normalise(forward + pixel * x * right + pixel * y * up);
-                total = total + trace(launch(position, direction), camera_shift, view.time);
+                total = total + tracer.light_from(direction);
             }
             image[static_cast<std::size_t>(row) * static_cast<std::size_t>(width) +
                   static_cast<std::size_t>(column)] = (1.0 / (samples * samples)) * total;

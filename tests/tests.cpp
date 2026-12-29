@@ -9,66 +9,137 @@
 #include "png.hpp"
 #include "render.hpp"
 
-// Aims a ray so that, without gravity, it would pass this far from the centre.
-bool captured(double aim) {
-    Photon photon{{aim, 0, 1000}, {0, 0, -1}};
-    return falls_in(photon, 2000);
+const double pi = std::acos(-1.0);
+
+// Finds how far from the centre light can be aimed and still fall in. Aim is
+// measured by angular momentum. Light goes with the spin if side is 1.
+double capture_distance(double spin, double side) {
+    const BlackHole hole(spin);
+    const Observer observer(hole, {0, 0, 1000});
+    double in = 0, out = 0.01, found = 0;
+    for (int i = 0; i < 40; ++i) {
+        const double angle = (in + out) / 2;
+        Photon photon = observer.look({side * std::sin(angle), 0, -std::cos(angle)});
+        found = side * photon.spin_momentum();
+        (hole.falls_in(photon, 2000) ? in : out) = angle;
+    }
+    return found;
 }
 
-// Theory: light aimed closer than 3 * sqrt(3) = 5.196 falls in.
+// Theory: without spin, light aimed closer than 3 * sqrt(3) = 5.196 falls in.
 void capture_limit() {
-    double in = 4, out = 7;
-    for (int i = 0; i < 40; ++i) {
-        const double middle = (in + out) / 2;
-        (captured(middle) ? in : out) = middle;
+    check_close(capture_distance(0, 1), 3 * std::sqrt(3.0), 2e-3, "capture distance");
+}
+
+// Spin helps light going the same way to escape, and traps light going against
+// it. The limits come from the exact radius at which light can circle.
+void spinning_capture_limit() {
+    for (const double a : {0.3, 0.7, 0.95}) {
+        for (const double side : {1.0, -1.0}) {
+            const double r = 2 * (1 + std::cos(2.0 / 3 * std::acos(-side * a)));
+            const double aim = -(r * r * r - 3 * r * r + a * a * r + a * a) / (a * (r - 1));
+            check_close(side * capture_distance(a, side), aim, 3e-3,
+                        "capture at spin " + std::to_string(side * a));
+        }
     }
-    check_close(in, 3 * std::sqrt(3.0), 2e-3, "capture distance");
 }
 
 // Theory: light passing far away bends by 4 / b + 15 pi / (4 b^2).
 void weak_bending() {
     constexpr double b = 200;
     constexpr double start = 1e6;
-    Photon photon{{b, 0, start}, {0, 0, -1}};
-    check(!falls_in(photon, start), "light should escape");
-    const double angle = std::atan2(-photon.velocity.x, -photon.velocity.z);
-    check_close(angle, 4 / b + 15 * std::acos(-1.0) / (4 * b * b), 2e-5, "bending angle");
+    const BlackHole hole(0);
+    Photon photon = Observer(hole, {0, 0, start}).look(normalise({b / start, 0, -1}));
+    const Vec3 before = normalise(hole.velocity(photon));
+    const double aim = photon.spin_momentum();
+    check(!hole.falls_in(photon, start), "light should escape");
+    const Vec3 after = normalise(hole.velocity(photon));
+    const double angle = std::asin(length(cross(before, after)));
+    check_close(angle, 4 / aim + 15 * pi / (4 * aim * aim), 2e-5, "bending angle");
 }
 
-// Light can circle the black hole at radius 3, though not for long.
+// Light can circle at radius 3 without spin, though not for long.
 void photon_sphere() {
-    Photon photon = launch({3, 0, 0}, {0, 0, 1});
+    const BlackHole hole(0);
+    Photon photon = Observer(hole, {3, 0, 0}).look({0, 0, 1});
     for (int i = 0; i < 100; ++i) {
-        photon = step(photon, 0.05);
+        photon = hole.step(photon, 0.05);
         check_close(length(photon.position), 3, 1e-4, "orbit radius");
     }
 }
 
+// Three quantities never change along a path. The third, Carter's constant, is
+// special to spinning black holes and is a strict test of the equations.
+void conserved_quantities() {
+    const double a = 0.9;
+    const BlackHole hole(a);
+    const Observer observer(hole, {3, 14, 38});
+    const auto carter = [a, &hole](const Photon& photon) {
+        const Vec3 x = photon.position;
+        const Vec3 p = photon.momentum;
+        const double r = hole.radius(x);
+        const double cosine = x.y / r;
+        const double sine = std::sqrt(1 - cosine * cosine);
+        const double polar =
+            cosine / sine * (x.x * p.x + x.z * p.z) - r * sine * p.y;
+        const double spin_part = photon.spin_momentum() / sine;
+        return polar * polar + cosine * cosine * (spin_part * spin_part - a * a);
+    };
+    int escaped = 0;
+    for (int i = -6; i <= 6; ++i) {
+        const Vec3 direction = normalise(-Vec3{3, 14, 38} + 1.3 * i * Vec3{1, 0.4, -0.2});
+        Photon photon = observer.look(direction);
+        const double spin_momentum = photon.spin_momentum();
+        const double constant = carter(photon);
+        check_close(hole.null_error(photon), 0, 1e-12, "starts as light");
+        if (!hole.falls_in(photon, 100)) {
+            ++escaped;
+            check_close(hole.null_error(photon), 0, 1e-4, "stays light");
+            check_close(photon.spin_momentum(), spin_momentum, 1e-4, "angular momentum");
+            check_close(carter(photon), constant, 2e-3, "Carter's constant");
+        }
+    }
+    check(escaped >= 4, "enough rays should escape to be a useful test");
+}
+
 // Theory gives the exact size of the shadow for an observer at any distance.
 void shadow_size() {
+    const BlackHole hole(0);
     for (const double r : {4.0, 10.0, 40.0}) {
+        const Observer observer(hole, {0, 0, r});
         const double edge = std::asin(3 * std::sqrt(3.0) * std::sqrt(1 - 2 / r) / r);
         for (const double side : {0.995, 1.005}) {
             const double angle = edge * side;
-            Photon photon = launch({0, 0, r}, {std::sin(angle), 0, -std::cos(angle)});
-            check(falls_in(photon, 200) == (side < 1), "shadow edge at r = " + std::to_string(r));
+            Photon photon = observer.look({std::sin(angle), 0, -std::cos(angle)});
+            check(hole.falls_in(photon, 200) == (side < 1),
+                  "shadow edge at r = " + std::to_string(r));
         }
     }
 }
 
+void innermost_orbits() {
+    check_close(innermost_orbit(0), 6, 1e-12, "no spin");
+    check_close(innermost_orbit(0.9), 2.3209, 1e-4, "with the spin");
+    check_close(innermost_orbit(-0.9), 8.7174, 1e-4, "against the spin");
+    check_close(innermost_orbit(0.998), 1.2370, 1e-4, "fast spin");
+}
+
 void redshift() {
-    // Light leaving straight up is only slowed clocks: sqrt(1 - 3 / r).
-    const Photon up{{10, 0, 0}, {0, -1, 0}};
-    check_close(frequency_shift(up), std::sqrt(0.7), 1e-12, "seen from above");
-    // Gas at (10, 0, 0) moves towards -z. The camera is that way for a traced
-    // ray moving towards +z, so the light should arrive bluer.
-    const Photon approaching = launch({10, 0, 0}, {0, 0, 1});
-    const Photon receding = launch({10, 0, 0}, {0, 0, -1});
+    // Light with no angular momentum is only affected by slowed clocks.
+    check_close(frequency_shift({{10, 0, 0}, {0, -1, 0}}, 10, 0), std::sqrt(0.7), 1e-12,
+                "seen from above");
+    // Gas at (10, 0, 0) moves towards -z. A traced ray arriving there while
+    // moving towards +z came from a camera on the -z side, so the gas is
+    // approaching that camera and its light should arrive bluer.
+    const Observer beside(BlackHole(0), {10, 0, 0});
+    const double approaching = frequency_shift(beside.look({0, 0, 1}), 10, 0);
+    const double receding = frequency_shift(beside.look({0, 0, -1}), 10, 0);
     // Compare with special relativity for a hovering observer beside the gas.
     const double speed = std::sqrt(1 / (10.0 - 2));
     const double doppler = std::sqrt((1 + speed) / (1 - speed));
-    check_close(frequency_shift(approaching), std::sqrt(0.8) * doppler, 1e-12, "approaching");
-    check_close(frequency_shift(receding), std::sqrt(0.8) / doppler, 1e-12, "receding");
+    check_close(approaching, std::sqrt(0.8) * doppler, 1e-12, "approaching");
+    check_close(receding, std::sqrt(0.8) / doppler, 1e-12, "receding");
+    check_close(beside.blueshift(), 1 / std::sqrt(0.8), 1e-12, "hovering observer");
 }
 
 void blackbody_colours() {
@@ -82,16 +153,20 @@ void blackbody_colours() {
 // The side of the disc moving towards the camera must look brighter.
 void disc_asymmetry() {
     constexpr int width = 64, height = 36;
-    const auto light = render_light({}, width, height, 1);
-    double left = 0, right = 0;
-    for (int row = 0; row < height; ++row) {
-        for (int column = 0; column < width; ++column) {
-            const double value = light[static_cast<std::size_t>(row * width + column)].y;
-            check(std::isfinite(value) && value >= 0, "light must be a sensible number");
-            (column < width / 2 ? left : right) += value;
+    for (const double spin : {0.0, 0.95, -0.95}) {
+        View view;
+        view.spin = spin;
+        const auto light = render_light(view, width, height, 1);
+        double left = 0, right = 0;
+        for (int row = 0; row < height; ++row) {
+            for (int column = 0; column < width; ++column) {
+                const double value = light[static_cast<std::size_t>(row * width + column)].y;
+                check(std::isfinite(value) && value >= 0, "light must be a sensible number");
+                (column < width / 2 ? left : right) += value;
+            }
         }
+        check(left > 2 * right, "approaching side should be brighter");
     }
-    check(left > 2 * right, "approaching side should be brighter");
 }
 
 void png_format() {
@@ -103,6 +178,9 @@ void png_format() {
 int main(int argc, char** argv) {
     return run_test(argc, argv,
                     {{"capture_limit", capture_limit},
+                     {"spinning_capture_limit", spinning_capture_limit},
+                     {"conserved_quantities", conserved_quantities},
+                     {"innermost_orbits", innermost_orbits},
                      {"weak_bending", weak_bending},
                      {"photon_sphere", photon_sphere},
                      {"shadow_size", shadow_size},
