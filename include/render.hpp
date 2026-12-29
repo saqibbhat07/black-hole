@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <vector>
 
 #include "png.hpp"
@@ -16,8 +17,14 @@ struct View {
     double time = 0;             // moves the gas round
 };
 
+// Called with the number of rows finished so far and the total number of rows.
+using Progress = std::function<void(int done, int total)>;
+
 // Light arriving at each pixel, before it is turned into screen colours.
-std::vector<Vec3> render_light(const View& view, int width, int height, int samples);
+// If given, `progress` is called after every row, by one thread at a time and
+// with `done` going up by 1 each time. It must not throw.
+std::vector<Vec3> render_light(const View& view, int width, int height, int samples,
+                               const Progress& progress = nullptr);
 
 // Adds a camera-like glow around bright areas and converts to screen colours.
 Image develop(std::vector<Vec3> light, int width, int height);

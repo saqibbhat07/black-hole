@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <mutex>
 #include <thread>
 
 #include "disc.hpp"
@@ -120,7 +121,8 @@ std::uint8_t to_byte(double value) {
 
 }  // namespace
 
-std::vector<Vec3> render_light(const View& view, int width, int height, int samples) {
+std::vector<Vec3> render_light(const View& view, int width, int height, int samples,
+                               const Progress& progress) {
     const double up_angle = view.degrees_above * radians;
     const Vec3 position{0, view.distance * std::sin(up_angle), view.distance * std::cos(up_angle)};
     const Vec3 forward = normalise(-position);
@@ -133,6 +135,8 @@ std::vector<Vec3> render_light(const View& view, int width, int height, int samp
     const Tracer tracer(view, position);
 
     std::vector<Vec3> image(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+    std::mutex progress_lock;
+    int rows_done = 0;
     in_parallel(height, [&](int row) {
         for (int column = 0; column < width; ++column) {
             Vec3 total;
@@ -144,6 +148,10 @@ std::vector<Vec3> render_light(const View& view, int width, int height, int samp
             }
             image[static_cast<std::size_t>(row) * static_cast<std::size_t>(width) +
                   static_cast<std::size_t>(column)] = (1.0 / (samples * samples)) * total;
+        }
+        if (progress) {
+            const std::lock_guard<std::mutex> only_one_thread(progress_lock);
+            progress(++rows_done, height);
         }
     });
     return image;
