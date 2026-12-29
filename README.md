@@ -33,13 +33,14 @@ cmake -S . -B build
 cmake --build build
 ctest --test-dir build
 ./build/blackhole black-hole.png
-./build/blackhole spinning.png --spin 0.95 --heat 5500 --exposure 14
+./build/blackhole spinning.png --preset spinning
 ```
 
 Some options to try, all listed by running it with no arguments:
 
 | Option | Meaning |
 |---|---|
+| `--preset spinning` | A ready-made look: `classic` or `spinning`. Other options override it |
 | `--spin 0.95` | How fast the hole spins. Negative means against the gas |
 | `--tilt 60` | Degrees the camera sits above the disc |
 | `--heat 9000` | Temperature of the hottest gas, in kelvin |

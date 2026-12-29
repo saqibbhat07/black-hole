@@ -13,7 +13,7 @@ if(NOT MSVC)
 endif()
 
 find_package(Threads REQUIRED)
-add_library(core src/geodesic.cpp src/disc.cpp src/sky.cpp src/render.cpp src/png.cpp)
+add_library(core src/geodesic.cpp src/disc.cpp src/sky.cpp src/render.cpp src/options.cpp src/png.cpp)
 target_include_directories(core PUBLIC include)
 target_link_libraries(core PUBLIC Threads::Threads)
 
@@ -24,6 +24,6 @@ enable_testing()
 add_executable(unit_tests tests/tests.cpp)
 target_link_libraries(unit_tests PRIVATE core)
 foreach(name capture_limit spinning_capture_limit conserved_quantities innermost_orbits
-             weak_bending photon_sphere shadow_size redshift blackbody disc_asymmetry png_format)
+             weak_bending photon_sphere shadow_size redshift blackbody disc_asymmetry presets option_errors png_format)
   add_test(NAME ${name} COMMAND unit_tests ${name})
 endforeach()

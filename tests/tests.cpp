@@ -1,11 +1,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "check.hpp"
 #include "disc.hpp"
 #include "geodesic.hpp"
+#include "options.hpp"
 #include "png.hpp"
 #include "render.hpp"
 
@@ -169,6 +172,45 @@ void disc_asymmetry() {
     }
 }
 
+void presets() {
+    const View spinning = parse_options({"out.png", "--preset", "spinning"}).view;
+    check(spinning.spin == 0.95 && spinning.hottest == 5500 && spinning.exposure == 14,
+          "spinning preset");
+    const View classic = parse_options({"out.png", "--preset", "classic"}).view;
+    const View plain = parse_options({"out.png"}).view;
+    check(classic.spin == plain.spin && classic.hottest == plain.hottest &&
+              classic.exposure == plain.exposure,
+          "classic preset is the default look");
+
+    // The user's own choice wins, whichever comes first.
+    const View before = parse_options({"--spin", "0.5", "--preset", "spinning", "out.png"}).view;
+    const View after = parse_options({"--preset", "spinning", "--spin", "0.5", "out.png"}).view;
+    check(before.spin == 0.5 && before.hottest == 5500, "option before preset");
+    check(after.spin == 0.5 && after.hottest == 5500, "option after preset");
+}
+
+void option_errors() {
+    const std::vector<std::vector<std::string>> mistakes{
+        {},
+        {"out.png", "--preset", "purple"},
+        {"out.png", "--preset"},
+        {"out.png", "--spin", "1"},
+        {"out.png", "--spin", "fast"},
+        {"out.png", "--spin", "0.5x"},
+        {"out.png", "--width", "100.5"},
+        {"out.png", "--colour", "red"},
+        {"out.png", "second.png"}};
+    for (const auto& words : mistakes) {
+        bool refused = false;
+        try {
+            parse_options(words);
+        } catch (const std::invalid_argument&) {
+            refused = true;
+        }
+        check(refused, "should be refused: " + (words.empty() ? "nothing" : words.back()));
+    }
+}
+
 void png_format() {
     const auto png = encode_png({1, 1, {255, 0, 0}});
     const std::vector<std::uint8_t> end{0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82};
@@ -187,5 +229,7 @@ int main(int argc, char** argv) {
                      {"redshift", redshift},
                      {"blackbody", blackbody_colours},
                      {"disc_asymmetry", disc_asymmetry},
+                     {"presets", presets},
+                     {"option_errors", option_errors},
                      {"png_format", png_format}});
 }
