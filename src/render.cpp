@@ -40,9 +40,10 @@ public:
     Tracer(const View& view, Vec3 camera)
         : backwards_hole_(-view.spin),
           observer_(backwards_hole_, camera),
-          disc_(view.spin, view.hottest, view.exposure),
+          disc_(view.spin, view.hottest, view.exposure, view.thickness),
           far_away_(50 * length(camera)),
-          time_(view.time) {}
+          time_(view.time),
+          gas_step_(view.gas_step) {}
 
     // Finds the light arriving from each of `count` directions. Calls
     // direction_of(i) for each one, and later result(i, light), in any order.
@@ -83,10 +84,40 @@ public:
     }
 
 private:
+    // Adds up the light along the part of the last step that is in the gas.
+    void pass_through_gas(const LightPaths& paths, std::size_t lane, Vec3& light,
+                          double& visible) const {
+        const double size = paths.step_size(lane);
+        if (size == 0) {
+            return;
+        }
+        const double spin_momentum = paths.photon(lane).spin_momentum();
+        const double speed = length(paths.velocity(lane));
+        double share = 0;
+        while (share < 1 && visible > 0.01) {
+            const Vec3 position = paths.along_step(lane, share);
+            const double r = backwards_hole_.radius(position);
+            const double gap = disc_.gap(position, r);
+            const double piece =
+                std::min(std::max(gap, gas_step_ * disc_.detail(r)) / (speed * size), 1 - share);
+            if (gap == 0) {
+                const Vec3 middle = paths.along_step(lane, share + piece / 2);
+                const Gas gas = disc_.gas_at(middle, backwards_hole_.radius(middle), spin_momentum,
+                                             observer_.blueshift(), time_);
+                const double passes = std::exp(-gas.fog * piece * size);
+                light = light + (visible * (1 - passes)) * gas.light;
+                visible *= passes;
+            }
+            share += piece;
+        }
+    }
+
     // Adds the light met during the last step. Returns true if that was the
     // last of it.
     bool finished(const LightPaths& paths, std::size_t lane, Vec3& light, double& visible) const {
-        if (const auto crossing = paths.disc_crossing(lane)) {
+        if (!disc_.flat()) {
+            pass_through_gas(paths, lane, light, visible);
+        } else if (const auto crossing = paths.disc_crossing(lane)) {
             const Glow glow = disc_.glow(*crossing, backwards_hole_.radius(crossing->position),
                                          observer_.blueshift(), time_);
             light = light + visible * glow.light;
@@ -109,6 +140,7 @@ private:
     Disc disc_;
     double far_away_;
     double time_;
+    double gas_step_;
 };
 
 // Blurs by averaging along rows, then columns, with bell-curve weights.

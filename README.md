@@ -15,6 +15,11 @@ The same scene around a black hole spinning at 95% of the limit:
 Spin drags space around with it. The shadow becomes lopsided, flattened on the side
 turning towards you, and gas can orbit much closer in, where it is hotter and faster.
 
+Seen from the side, the disc is a glowing band. Gravity still shows its far side, above
+and below the shadow at once:
+
+![The disc seen edge-on](images/edge-on.jpg)
+
 ## What you are seeing
 
 - **The arch over the top** is the far side of the disc. It is behind the black hole,
@@ -42,6 +47,7 @@ Some options to try, all listed by running it with no arguments:
 |---|---|
 | `--preset spinning` | A ready-made look: `classic` or `spinning`. Other options override it |
 | `--spin 0.95` | How fast the hole spins. Negative means against the gas |
+| `--thickness 0` | Depth of the disc as a share of its radius. 0 is flat and renders twice as fast |
 | `--tilt 60` | Degrees the camera sits above the disc |
 | `--heat 9000` | Temperature of the hottest gas, in kelvin |
 | `--width 640 --height 360 --samples 1` | A quick, rough preview |
@@ -63,10 +69,11 @@ coordinates, which stay well behaved at the horizon.
 
 Each step's length adapts to its estimated error, so rays take long steps where space is
 nearly flat and short ones near the hole. Every CPU core follows eight rays at a time.
-On an Apple M2 this traces about 1.3 million rays per second; `./build/benchmark`
-measures it on your computer.
+On an Apple M2 this traces about 0.5 million rays per second, or 1.3 million with a flat
+disc. `./build/benchmark` measures it on your computer.
 
-Where a ray crosses the disc, the program works out how hot the gas is and how much
+Inside the disc, light is added up piece by piece along each ray, and gas in front dims
+what is behind it. At each point, the program works out how hot the gas is and how much
 its light has shifted in frequency, which sets the colour and brightness. The
 temperature at each distance follows the relativistic formula of Page and Thorne (1974).
 
@@ -78,6 +85,8 @@ temperature at each distance follows the relativistic formula of Page and Thorne
 - The closest stable orbit matches published values at four spins.
 - The heat from the disc matches the energy and angular momentum lost by the gas, added
   up separately at five spins, and approaches Newton's formula far away.
+- Halving the size of the pieces inside the disc makes no visible difference, and the
+  amount of gas does not depend on how thickly it is spread.
 - Light passing far away bends by the angle Einstein's theory predicts.
 - Without spin, light can circle at 1.5 times the horizon's radius, and the shadow has
   the right size when seen from three distances.
@@ -90,4 +99,6 @@ physics. The gas streaks, stars and purple haze are made up. The gas temperature
 chosen for its colour, and the glow and stronger colours are added at the end, like
 editing a photo.
 
-The gas is treated as perfectly flat.
+The disc's depth is a chosen shape, not worked out from the pressure of the gas. Gas above
+and below the middle is given the same temperature and orbit as the gas in the middle, and
+denser streaks are made to glow more.

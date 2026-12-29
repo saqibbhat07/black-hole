@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -266,9 +268,12 @@ void blackbody_colours() {
 // The side of the disc moving towards the camera must look brighter.
 void disc_asymmetry() {
     constexpr int width = 64, height = 36;
-    for (const double spin : {0.0, 0.95, -0.95}) {
+    double thickness = 0;
+    for (const double spin : {0.0, 0.95, -0.95, 0.0}) {
         View view;
         view.spin = spin;
+        view.thickness = thickness;
+        thickness = 0.01;  // the first picture has a flat disc, the rest a thick one
         const auto light = render_light(view, width, height, 1);
         double left = 0, right = 0;
         for (int row = 0; row < height; ++row) {
@@ -280,6 +285,105 @@ void disc_asymmetry() {
         }
         check(left > 2 * right, "approaching side should be brighter");
     }
+}
+
+// Points inside a step must lie on the same path as separate, shorter steps.
+void points_along_step() {
+    const BlackHole hole(0.9);
+    const Observer observer(hole, {0, 5, 40});
+    int crossings = 0;
+    for (int i = -8; i <= 8; ++i) {
+        LightPaths paths(hole);
+        paths.start(0, observer.look(normalise({0.03 * i, -0.17 - 0.005 * i, -1})));
+        for (int step = 0; step < 14; ++step) {
+            const Vec3 before = paths.photon(0).position;
+            paths.advance();
+            if (paths.step_size(0) == 0) {
+                continue;
+            }
+            const Vec3 after = paths.photon(0).position;
+            check_close(length(paths.along_step(0, 0) - before), 0, 1e-12, "start of step");
+            check_close(length(paths.along_step(0, 1) - after), 0, 1e-12, "end of step");
+            const auto crossing = paths.disc_crossing(0);
+            if (!crossing) {
+                continue;
+            }
+            ++crossings;
+            double low = 0, high = 1;
+            for (int j = 0; j < 50; ++j) {
+                const double middle = (low + high) / 2;
+                const bool same_side = (paths.along_step(0, middle).y > 0) == (before.y > 0);
+                (same_side ? low : high) = middle;
+            }
+            check_close(length(paths.along_step(0, low) - crossing->position), 0, 2e-3,
+                        "point inside a step");
+        }
+    }
+    check(crossings > 10, "enough paths should cross the disc");
+}
+
+// The amount of gas from top to bottom must not depend on how it is spread out.
+void gas_depth() {
+    std::vector<double> depths;
+    for (const double thickness : {0.005, 0.01, 0.05}) {
+        const Disc disc(0, 3200, 1, thickness);
+        constexpr double r = 10;
+        constexpr int parts = 2000;
+        const double top = 4 * thickness * r;
+        double depth = 0;
+        for (int i = 0; i < parts; ++i) {
+            const Vec3 point{0, top * (2 * (i + 0.5) / parts - 1), r};
+            const Gas gas = disc.gas_at(point, r, 0, 1, 0);
+            check(gas.fog == 0 || disc.gap(point, r) == 0, "gas must not be skipped");
+            depth += gas.fog * 2 * top / parts;
+        }
+        depths.push_back(depth);
+    }
+    check(depths[0] > 0.01, "there should be gas");
+    check_close(depths[1] / depths[0], 1, 1e-4, "twice as thick");
+    check_close(depths[2] / depths[0], 1, 1e-4, "ten times as thick");
+}
+
+// Light is added up in pieces. Halving them must not visibly change anything.
+void gas_step_size() {
+    constexpr int width = 96, height = 54;
+    for (const double tilt : {0.5, 8.0, 40.0}) {
+        for (const double thickness : {0.01, 0.05}) {
+            View view;
+            view.degrees_above = tilt;
+            view.thickness = thickness;
+            const Image normal = develop(render_light(view, width, height, 1), width, height);
+            view.gas_step /= 2;
+            const Image finer = develop(render_light(view, width, height, 1), width, height);
+            int worst = 0;
+            for (std::size_t i = 0; i < normal.pixels.size(); ++i) {
+                worst = std::max(worst, std::abs(normal.pixels[i] - finer.pixels[i]));
+            }
+            check(worst <= 8, "halving the step changes a pixel by " + std::to_string(worst) +
+                                  " of 255 at tilt " + std::to_string(tilt));
+        }
+    }
+}
+
+// Seen from the side, a flat disc nearly vanishes but a thick one must not.
+void edge_on() {
+    constexpr int width = 160, height = 90;
+    const auto lit_rows = [](double thickness) {
+        View view;
+        view.degrees_above = 0.5;
+        view.thickness = thickness;
+        const auto light = render_light(view, width, height, 2);
+        int rows = 0;
+        for (int row = 0; row < height; ++row) {
+            // A column on the bright side, clear of the ring around the hole.
+            rows += light[static_cast<std::size_t>(row * width + 25)].x > 0.2;
+        }
+        return rows;
+    };
+    const int flat = lit_rows(0);
+    const int thick = lit_rows(0.02);
+    check(thick >= flat + 3, "edge-on rows: flat " + std::to_string(flat) + ", thick " +
+                                 std::to_string(thick));
 }
 
 void progress_reports() {
@@ -308,6 +412,8 @@ void presets() {
               classic.exposure == plain.exposure,
           "classic preset is the default look");
 
+    check(parse_options({"out.png", "--thickness", "0"}).view.thickness == 0, "flat disc");
+
     // The user's own choice wins, whichever comes first.
     const View before = parse_options({"--spin", "0.5", "--preset", "spinning", "out.png"}).view;
     const View after = parse_options({"--preset", "spinning", "--spin", "0.5", "out.png"}).view;
@@ -324,6 +430,8 @@ void option_errors() {
         {"out.png", "--spin", "fast"},
         {"out.png", "--spin", "0.5x"},
         {"out.png", "--width", "100.5"},
+        {"out.png", "--thickness", "-0.01"},
+        {"out.png", "--thickness", "0.2"},
         {"out.png", "--colour", "red"},
         {"out.png", "second.png"}};
     for (const auto& words : mistakes) {
@@ -358,6 +466,10 @@ int main(int argc, char** argv) {
                      {"redshift", redshift},
                      {"blackbody", blackbody_colours},
                      {"disc_asymmetry", disc_asymmetry},
+                     {"points_along_step", points_along_step},
+                     {"gas_depth", gas_depth},
+                     {"gas_step_size", gas_step_size},
+                     {"edge_on", edge_on},
                      {"progress_reports", progress_reports},
                      {"presets", presets},
                      {"option_errors", option_errors},

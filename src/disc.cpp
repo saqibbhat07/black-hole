@@ -48,6 +48,19 @@ double density(double r, double angle, double rate, double time) {
     return 0.5 + (total - 0.5) / std::sqrt(weights);
 }
 
+// Turns the pattern into an amount of gas. More contrast gives clearer gaps and
+// denser streaks.
+double amount(double pattern, double contrast, double most) {
+    return std::clamp(contrast * (pattern - 0.5) + 0.55, 0.03, most);
+}
+
+// A thick disc ends this many times its `thickness` above the middle, where
+// the bell curve has nearly reached zero.
+constexpr double layer_top = 3;
+
+// How much light the thick disc blocks, looking straight down on average gas.
+constexpr double depth_from_above = 1;
+
 }  // namespace
 
 double innermost_orbit(double spin) {
@@ -59,8 +72,12 @@ double innermost_orbit(double spin) {
 }
 
 double frequency_shift(const Photon& ray, double r, double spin) {
+    return frequency_shift(ray.spin_momentum(), r, spin);
+}
+
+double frequency_shift(double ray_spin_momentum, double r, double spin) {
     // The real light moves opposite to the traced ray, hence the minus sign.
-    const double momentum = -ray.spin_momentum();
+    const double momentum = -ray_spin_momentum;
     const double drag = spin / std::pow(r, 1.5);
     // How fast the gas's clock runs, compared with one far away.
     const double clock = std::sqrt(1 - 3 / r + 2 * drag) / (1 + drag);
@@ -129,12 +146,19 @@ double Disc::temperature(double r) const {
     return hottest_ * std::pow(heat_.at(r) / heat_.peak(), 0.25);
 }
 
-Disc::Disc(double spin, double hottest, double exposure)
+Disc::Disc(double spin, double hottest, double exposure, double thickness)
     : spin_(spin),
       inner_(innermost_orbit(spin)),
       heat_(spin),
       hottest_(hottest),
-      exposure_(exposure * hottest_brightness / blackbody(hottest).y) {}
+      exposure_(exposure * hottest_brightness / blackbody(hottest).y),
+      thickness_(thickness) {}
+
+// Fades the gas out at both ends of the disc.
+double Disc::edge(double r) const {
+    return smooth(std::clamp((disc_outer - r) / 12, 0.0, 1.0)) *
+           smooth(std::clamp((r - inner_) / (inner_ / 12), 0.0, 1.0));
+}
 
 Glow Disc::glow(const Photon& ray, double r, double camera_shift, double time) const {
     if (r <= inner_ || r >= disc_outer) {
@@ -142,14 +166,45 @@ Glow Disc::glow(const Photon& ray, double r, double camera_shift, double time) c
     }
     // Angle measured the way the gas turns: from +z towards +x.
     const double angle = std::atan2(ray.position.x, ray.position.z);
-    const double thickness = density(r, angle, orbit_rate(r, spin_), time);
-    const double gas = std::clamp(2.6 * (thickness - 0.5) + 0.55, 0.03, 1.4);
-    const double edge = smooth(std::clamp((disc_outer - r) / 12, 0.0, 1.0)) *
-                        smooth(std::clamp((r - inner_) / (inner_ / 12), 0.0, 1.0));
+    const double gas =
+        amount(density(r, angle, orbit_rate(r, spin_), time), 2.6, 1.4) * edge(r);
 
     // A black body seen with its frequencies shifted by g is still a black
     // body, but at g times the temperature. This gives colour and brightness.
     const double shift = frequency_shift(ray, r, spin_) * camera_shift;
-    const double opacity = std::min(1.0, 1.1 * gas * edge);
-    return {exposure_ * gas * edge * blackbody(shift * temperature(r)), opacity};
+    const double opacity = std::min(1.0, 1.1 * gas);
+    return {exposure_ * gas * blackbody(shift * temperature(r)), opacity};
+}
+
+double Disc::gap(Vec3 position, double r) const {
+    const double above = std::abs(position.y) - layer_top * thickness_ * r;
+    // r can change faster than distance does near the hole, so stay cautious.
+    return 0.7 * std::max({above, r - disc_outer, inner_ - r, 0.0});
+}
+
+double Disc::detail(double r) const {
+    // The streaks have a size of their own, which matters in a very thick disc.
+    return std::min(thickness_ * r, 0.3);
+}
+
+Gas Disc::gas_at(Vec3 position, double r, double ray_spin_momentum, double camera_shift,
+                 double time) const {
+    const double height = position.y / (thickness_ * r);
+    if (r <= inner_ || r >= disc_outer || std::abs(height) >= layer_top) {
+        return {};
+    }
+    const double angle = std::atan2(position.x, position.z);
+    // Take a little off the bell curve so that it ends at exactly zero.
+    static const double lowest = std::exp(-0.5 * layer_top * layer_top);
+    const double bell = std::exp(-0.5 * height * height) - lowest;
+    const double pattern =
+        amount(density(r, angle, orbit_rate(r, spin_), time), 4.5, 1.8) * edge(r);
+    const double gas = pattern * bell;
+    // Adding up the bell curve from bottom to top gives sqrt(2 pi) times this.
+    const double per_length = depth_from_above * gas / (std::sqrt(2 * pi) * thickness_ * r);
+
+    // The moving gas sees the light with a different frequency, and measures
+    // the length of the light's path differently by the same factor.
+    const double shift = frequency_shift(ray_spin_momentum, r, spin_);
+    return {exposure_ * pattern * blackbody(shift * camera_shift * temperature(r)), per_length / shift};
 }

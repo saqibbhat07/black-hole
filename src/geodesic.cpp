@@ -112,6 +112,7 @@ struct Step {
     State<Vector> end;
     State<Vector> end_slope;
     State<Vector> error;  // an estimate
+    Vector bend;          // for finding points between the start and the end
 };
 
 // One step of the Dormand-Prince method. It combines slopes at several points
@@ -136,7 +137,13 @@ Step<Vector> dormand_prince(const State<Vector>& start, const State<Vector>& k1,
     const auto k7 = slope_at(end, spin);
     return {end, k7,
             h * ((71.0 / 57600) * k1 - (71.0 / 16695) * k3 + (71.0 / 1920) * k4 -
-                 (17253.0 / 339200) * k5 + (22.0 / 525) * k6 - (1.0 / 40) * k7)};
+                 (17253.0 / 339200) * k5 + (22.0 / 525) * k6 - (1.0 / 40) * k7),
+            h * ((-12715105075.0 / 11282082432) * k1.position +
+                 (87487479700.0 / 32700410799) * k3.position -
+                 (10690763975.0 / 1880347072) * k4.position +
+                 (701980252875.0 / 199316789632) * k5.position -
+                 (1453857185.0 / 822651844) * k6.position +
+                 (69997945.0 / 29380423) * k7.position)};
 }
 
 }  // namespace
@@ -224,6 +231,7 @@ void LightPaths::advance() {
     const auto if_accepted = [&](const auto& yes, const auto& no) {
         return if_at_most(error, tolerance, yes, no);
     };
+    bend_ = step.bend;
     size_ = if_accepted(h, Lanes(0));
     now_ = {if_accepted(step.end.position, now_.position),
             if_accepted(step.end.momentum, now_.momentum)};
@@ -247,6 +255,17 @@ void LightPaths::advance() {
     const Lanes outwards = dot(now_.position, slope_.position);
     next_size_ = if_at_most(distance, open_space, limited,
                             if_at_most(outwards, 0, limited, wanted));
+}
+
+Vec3 LightPaths::along_step(std::size_t lane, double share) const {
+    // A fourth-order curve that the Dormand-Prince method provides.
+    const double h = size_.v[lane];
+    const Vec3 start = before_.position.get(lane);
+    const Vec3 change = now_.position.get(lane) - start;
+    const Vec3 first = h * slope_before_.position.get(lane) - change;
+    const Vec3 last = change - h * slope_.position.get(lane) - first;
+    const double rest = 1 - share;
+    return start + share * (change + rest * (first + share * (last + rest * bend_.get(lane))));
 }
 
 std::optional<Photon> LightPaths::disc_crossing(std::size_t lane) const {

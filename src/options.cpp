@@ -14,6 +14,8 @@ const char* const usage =
     "  --spin S       spin of the black hole, from -0.998 to 0.998 (default 0)\n"
     "  --heat K       hottest gas in kelvin, 2000 to 30000 (default 3200)\n"
     "  --exposure E   brightens or darkens the gas, 0.01 to 1000 (default 1)\n"
+    "  --thickness T  depth of the disc as a share of its radius, 0 to 0.1\n"
+    "                 (default 0.01); 0 makes it flat, which is faster\n"
     "  --tilt D       degrees the camera sits above the disc, -89 to 89 (default 8)\n"
     "  --roll D       degrees to tilt the picture (default 10)\n"
     "  --distance R   distance of the camera, 30 to 1000 (default 40)\n"
@@ -98,6 +100,8 @@ Options parse_options(const std::vector<std::string>& words) {
             continue;  // already applied
         } else if (name == "--spin") {
             options.view.spin = number(name, value, -0.998, 0.998);
+        } else if (name == "--thickness") {
+            options.view.thickness = number(name, value, 0, 0.1);
         } else if (name == "--heat") {
             options.view.hottest = number(name, value, 2000, 30000);
         } else if (name == "--exposure") {

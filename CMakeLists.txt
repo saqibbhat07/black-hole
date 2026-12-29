@@ -30,6 +30,7 @@ add_executable(unit_tests tests/tests.cpp)
 target_link_libraries(unit_tests PRIVATE core)
 foreach(name capture_limit spinning_capture_limit conserved_quantities innermost_orbits
              weak_bending photon_sphere separate_lanes shadow_size heat_far_away heat_conservation
-             redshift blackbody disc_asymmetry progress_reports presets option_errors png_format)
+             redshift blackbody disc_asymmetry points_along_step
+             gas_depth gas_step_size edge_on progress_reports presets option_errors png_format)
   add_test(NAME ${name} COMMAND unit_tests ${name})
 endforeach()

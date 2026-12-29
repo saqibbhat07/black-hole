@@ -70,6 +70,12 @@ public:
     // The point where the lane's last step met the plane y = 0, if it did.
     std::optional<Photon> disc_crossing(std::size_t lane) const;
 
+    // How far the path's own parameter moved during the lane's last step. Zero
+    // if the step was too long and has to be tried again.
+    double step_size(std::size_t lane) const { return size_.v[lane]; }
+    // A point on the last step, from 0 at its start to 1 at its end.
+    Vec3 along_step(std::size_t lane, double share) const;
+
 private:
     // A photon's position and momentum in each lane, or how fast they change.
     struct State {
@@ -80,6 +86,7 @@ private:
     double spin_;
     State now_, slope_;
     State before_, slope_before_;  // at the start of the last step
+    LaneVec3 bend_;                // shapes the path between the two
     Lanes size_;                   // of the last step
     Lanes next_size_;              // to try next
 };
