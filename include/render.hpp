@@ -13,8 +13,10 @@ struct View {
     double distance = 40;        // from the black hole's centre
     double degrees_above = 8;    // height above the plane of the disc
     double degrees_wide = 62;    // width of the view, as an angle
+    double thickness = 0.01;     // of the disc, as a share of its radius; 0 is flat
     double roll_degrees = 0;     // tilts the picture
     double time = 0;             // moves the gas round
+    double gas_step = 0.6;       // smaller is slower and more accurate, for a thick disc
 };
 
 // Called with the number of rows finished so far and the total number of rows.
